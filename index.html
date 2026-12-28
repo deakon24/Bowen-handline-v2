@@ -1,0 +1,290 @@
+
+<!doctype html>
+<html>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bowen Handline V2</title>
+<style>
+body{background:#081e2d;color:#e5f7fa;font:16px system-ui;margin:12px;max-width:850px;margin-inline:auto}
+h1{font-size:25px}
+canvas{width:100%;background:#124c68;border-radius:12px;touch-action:none}
+button,select,input{font:inherit;padding:12px;background:#16485b;color:white;border:1px solid #528b98;border-radius:8px;margin:3px}
+button:active{background:#278d89}
+#stats,#log,#marks,#skills{padding:10px;background:#102e40;border-radius:10px;margin:8px 0}
+small{color:#a4c9d1}
+</style>
+<h1>Bowen Handline V2</h1>
+<small>Development build · simulated reef and economy</small>
+<div id="start">
+<select id="type">
+<option>Persistent</option>
+<option>Inquisitive</option>
+<option>Calculated</option>
+</select>
+<button onclick="begin()">Start career</button>
+</div>
+<div id="stats"></div>
+<canvas id="map" width="700" height="380"></canvas>
+<canvas id="sonar" width="700" height="145"></canvas>
+<div>
+<button onclick="view=!view;draw()">Switch view</button>
+<button onclick="drop()">Drop / retrieve</button>
+<button onclick="wait()">Wait 30 min</button>
+<button onclick="mark()">Save GPS mark</button>
+<button onclick="port()">Return / sell</button>
+<button onclick="upgrade()">Buy reef boat</button>
+</div>
+<div id="log"></div>
+<div id="marks"></div>
+<div id="skills"></div>
+<script>
+const $=id=>document.getElementById(id),
+c=$('map').getContext('2d'),
+s=$('sonar').getContext('2d');
+let g;
+try{g=JSON.parse(localStorage.getItem('bowenV2'))}catch{}
+let view=false,hook=null,trace=[];
+const names=['Handlining','Sounder','Tide','Navigation','Handling','Business'];
+const reefs=Array.from({length:19},(_,i)=>({
+x:65+(i*137%580),
+y:55+(i*83%275),
+r:15+i%5*5,
+depth:14+i*7%30,
+pref:i%2?1:-1
+}));
+
+function begin(){
+if(g)return;
+g={type:$('type').value,x:350,y:190,t:360,cash:500,fuel:60,bait:40,gear:20,fish:0,quota:200,boat:false,xp:[0,0,0,0,0,0],marks:[],history:{},stay:0,last:-1,msg:'Tap the chart to drive. Read the sounder before dropping.'};
+draw();
+}
+
+function level(i){
+return Math.min(99,1+Math.floor(Math.sqrt(g.xp[i]/10)));
+}
+
+function tide(){
+return Math.sin(g.t/720*Math.PI*2);
+}
+
+function near(){
+return reefs.map((r,i)=>({...r,i,d:Math.hypot(g.x-r.x,g.y-r.y)})).sort((a,b)=>a.d-b.d)[0];
+}
+
+function pressure(r){
+return Math.max(0,Math.min(1,.5-(g.x-r.x)*Math.sign(tide())/(2*r.r)));
+}
+
+function save(){
+try{localStorage.setItem('bowenV2',JSON.stringify(g))}catch{}
+}
+
+function draw(){
+if(!g)return;
+$('start').hidden=true;
+let r=near(),t=tide();
+$('stats').textContent=`${g.type} · ${g.boat?'Reef boat':'Dory'} | Day ${1+Math.floor(g.t/1440)} ${String(Math.floor(g.t%1440/60)).padStart(2,'0')}:${String(g.t%60).padStart(2,'0')} | ${Math.abs(t)<.15?'Slack':t>0?'Flood →':'Ebb ←'} ${Math.abs(t*2).toFixed(1)} kn | Fuel ${g.fuel.toFixed(1)} L · Bait ${g.bait} · Gear ${g.gear} | Trout ${g.fish.toFixed(1)} kg · Quota ${g.quota.toFixed(1)} kg · $${g.cash.toFixed(0)}`;
+
+c.fillStyle='#10465e';
+c.fillRect(0,0,700,380);
+
+if(!view){
+for(let y=20;y<380;y+=40)
+for(let x=20;x<700;x+=60){
+c.fillStyle='#ffffff22';
+c.fillText(t>0?'→':'←',x,y);
+}
+for(let a of reefs){
+for(let k=3;k>0;k--){
+c.beginPath();
+c.arc(a.x,a.y,a.r+k*5,0,7);
+c.fillStyle=['#648e78','#397a75','#286775'][k-1];
+c.fill();
+}
+c.fillStyle='#b4b58a';
+c.beginPath();
+c.arc(a.x,a.y,a.r*.65,0,7);
+c.fill();
+}
+for(let m of g.marks){
+c.fillStyle='#ffce65';
+c.fillText('◆ '+m.name,m.x,m.y);
+}
+c.fillStyle='white';
+c.beginPath();
+c.moveTo(g.x,g.y-12);
+c.lineTo(g.x-8,g.y+10);
+c.lineTo(g.x+8,g.y+10);
+c.fill();
+}else{
+c.fillStyle='#78b8cb';
+c.fillRect(0,0,700,95);
+c.fillStyle='#c4a17a';
+c.fillRect(0,325,700,55);
+c.fillStyle='#658e76';
+c.beginPath();
+c.ellipse(350,325,Math.max(20,100-r.d),65,0,0,7);
+c.fill();
+c.fillStyle='white';
+c.fillRect(280,75,140,25);
+if(hook){
+c.strokeStyle='white';
+c.beginPath();
+c.moveTo(350,95);
+c.lineTo(350,280);
+c.stroke();
+c.fillStyle='#e36c50';
+c.fillText('◆',345,280);
+}
+}
+
+let depth=r.d<r.r*2?r.depth+Math.min(12,r.d/3):48;
+trace.push({depth,bait:r.d<r.r*2.5?pressure(r)*Math.abs(t):0});
+if(trace.length>140)trace.shift();
+s.fillStyle='#06101a';
+s.fillRect(0,0,700,145);
+trace.forEach((a,i)=>{
+let x=700-(trace.length-i)*5,y=a.depth*2.4;
+s.fillStyle='#d7a449';
+s.fillRect(x,y,5,145-y);
+if(a.bait>.2){
+s.fillStyle='#f1df68';
+for(let j=0;j<Math.ceil(a.bait*8);j++)
+s.fillRect(x,y-8-(j*7%32),3,2);
+}
+});
+s.fillStyle='white';
+s.fillText('SOUNDER '+depth.toFixed(1)+' m',10,15);
+
+$('log').textContent=g.msg;
+$('marks').replaceChildren();
+for(let m of g.marks){
+let b=document.createElement('button');
+b.textContent=m.name+' · '+m.depth+'m · '+m.tide;
+b.onclick=()=>move(m.x,m.y);
+$('marks').append(b);
+}
+$('skills').textContent=names.map((n,i)=>n+' '+level(i)).join(' | ');
+save();
+}
+
+function move(x,y){
+if(!g||hook)return;
+let cost=Math.hypot(x-g.x,y-g.y)/110*(g.type==='Inquisitive'?1.12:g.type==='Persistent'?.85:1)/(1+level(3)*.01);
+if(cost>g.fuel){
+g.msg='Not enough fuel. Return to port.';
+return draw();
+}
+g.fuel-=cost;
+g.x=x;
+g.y=y;
+g.t+=Math.max(1,Math.round(cost*5));
+g.xp[3]+=cost*8;
+g.xp[1]+=g.type==='Calculated'?12:5;
+g.stay=0;
+g.msg='Scanning reef…';
+draw();
+}
+
+$('map').onclick=e=>{
+if(view||!g)return;
+let b=$('map').getBoundingClientRect();
+move((e.clientX-b.left)*700/b.width,(e.clientY-b.top)*380/b.height);
+};
+
+function wait(){
+if(!g||hook)return;
+g.t+=30;
+g.xp[2]+=8;
+draw();
+}
+
+function drop(){
+if(!g)return;
+let r=near();
+if(!hook){
+if(!g.bait||!g.gear||g.quota<=0){
+g.msg='Return to port for supplies or quota.';
+return draw();
+}
+g.bait--;
+g.t+=5;
+g.stay=g.last===r.i?g.stay+1:1;
+g.last=r.i;
+let p=r.d<r.r*2.5?(.15+.6*pressure(r)*Math.abs(tide())+.1*(Math.sign(tide())===r.pref)):.03;
+p+=g.type==='Persistent'?Math.min(.12,g.stay*.015):0;
+hook={trout:Math.random()<p,bite:Math.random()<.82,at:Date.now(),r:r.i};
+g.msg=hook.bite?'Fish on! Retrieve quickly.':'Line down…';
+view=true;
+draw();
+return;
+}
+let h=hook;
+hook=null;
+let shark=Math.min(.8,.035+g.stay*.045+Math.max(0,Date.now()-h.at-1800)/35000-level(0)*.003);
+g.t+=4;
+g.xp[0]+=10;
+g.xp[2]+=3;
+let result;
+if(!h.bite)result='No bite.';
+else if(Math.random()<shark){
+g.gear--;
+result='Sharked! Lost fish and tackle.';
+}else if(h.trout){
+let kg=Math.min(g.quota,1+Math.random()*3);
+g.fish+=kg;
+g.quota-=kg;
+g.xp[4]+=8;
+result='Coral trout landed: '+kg.toFixed(1)+' kg';
+}else result='Bycatch released.';
+let hist=g.history[h.r]||[];
+hist.push({t:g.t,tide:tide(),result});
+g.history[h.r]=hist;
+g.msg=result;
+draw();
+}
+
+function mark(){
+if(!g)return;
+let r=near(),name=prompt('Name your GPS mark','Bommie '+(g.marks.length+1));
+if(!name)return;
+g.marks.push({name,x:g.x,y:g.y,depth:r.depth,tide:tide()>0?'Flood':'Ebb',reef:r.i});
+g.xp[1]+=g.type==='Inquisitive'?18:8;
+g.msg='GPS mark saved. '+(g.history[r.i]||[]).slice(-3).map(h=>h.result).join(' / ');
+draw();
+}
+
+function port(){
+if(!g||hook)return;
+let revenue=g.fish*(45+level(4)*.15)*(g.boat?1:.65);
+let cost=(60-g.fuel)*2+(40-g.bait)*.8+(20-g.gear)*3;
+g.cash+=revenue-cost;
+g.fish=0;
+g.fuel=60;
+g.bait=40;
+g.gear=20;
+g.t+=120;
+g.xp[5]+=10;
+g.msg='Trip settled: $'+(revenue-cost).toFixed(0);
+draw();
+}
+
+function upgrade(){
+if(!g||g.boat)return;
+if(g.cash<12000){
+g.msg='Reef boat costs $12,000 in this prototype.';
+}else{
+g.cash-=12000;
+g.boat=true;
+g.quota+=500;
+g.msg='Reef boat purchased. GPS marks retained.';
+}
+draw();
+}
+
+if(g)draw();
+else{
+c.fillStyle='#a9d5df';
+c.fillText('Choose your fisherman to begin.',20,40);
+}
+</script>
+</html>
